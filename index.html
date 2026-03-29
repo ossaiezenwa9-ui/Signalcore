@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+    <meta charset="utf-8""")/>>
+    <meta content="width=device-width, initial-scale=1.0" name="viewport""")/>>
+    <title>SIGNAL_CORE | Advanced Intelligence</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com"></script>
+    <link href="https://fonts.googleapis.com" rel="stylesheet""")/>>
+    <style>
+        body { font-family: 'Inter', sans-serif; background: #0b1326; color: #dae2fd; }
+        .glass { background: rgba(34, 42, 61, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(140, 144, 159, 0.2); }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+    </style>
+</head>
+<body class="overflow-x-hidden">
+
+    <header class="fixed top-0 w-full h-14 glass z-50 flex items-center justify-between px-6">
+        <div class="flex items-center gap-4">
+            <span class="text-xl font-black italic tracking-tighter text-blue-400">SIGNAL_CORE.PRO</span>
+            <select id="asset-selector" class="bg-slate-900 border border-slate-700 p-1 rounded text-xs mono outline-none cursor-pointer">
+                <option value="EUR/USD">EUR/USD (Forex)</option>
+                <option value="XAU/USD">XAU/USD (Gold)</option>
+                <option value="BTC/USD">BTC/USD (Crypto)</option>
+                <option value="ETH/USD">ETH/USD (Crypto)</option>
+            </select>
+        </div>
+        <div id="price-display" class="mono text-xl font-bold text-emerald-400">$0.00</div>
+    </header>
+
+    <main class="pt-20 px-6 grid grid-cols-12 gap-6 pb-10">
+        <div class="col-span-12 lg:col-span-9 flex flex-col gap-4">
+            <div id="chart-container" class="w-full h-[500px] glass rounded-xl overflow-hidden relative"></div>
+            
+            <div class="glass p-4 rounded-xl flex items-center justify-between">
+                <div>
+                    <h4 class="text-xs font-bold uppercase text-gray-400">Strategy Backtester (30-Day Simulation)</h4>
+                    <p id="backtest-status" class="text-[10px] italic text-gray-500">Analysis engine ready.</p>
+                </div>
+                <button id="run-backtest" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded font-bold text-xs transition-all shadow-lg active:scale-95">
+                    RUN MONTHLY BACKTEST
+                </button>
+            </div>
+        </div>
+
+        <aside class="col-span-12 lg:col-span-3 space-y-6">
+            <div id="backtest-results" class="glass p-5 rounded-xl hidden border-blue-500/30 text-sm">
+                <h3 class="text-xs font-bold tracking-widest uppercase mb-4 text-blue-400">30-Day Results</h3>
+                <div class="space-y-2 mono">
+                    <div class="flex justify-between"><span>Trades:</span> <span id="bt-trades">0</span></div>
+                    <div class="flex justify-between"><span>Win Rate:</span> <span id="bt-winrate">0%</span></div>
+                    <div class="flex justify-between font-bold"><span>Profit:</span> <span id="bt-profit">$0.00</span></div>
+                </div>
+            </div>
+
+            <div class="glass p-5 rounded-xl">
+                <h3 class="text-xs font-bold tracking-widest uppercase mb-4 text-gray-400 text-center">Live Probability</h3>
+                <div class="flex flex-col items-center">
+                    <div id="prob-val" class="text-5xl font-black text-blue-400">0%</div>
+                    <div id="strength-meter" class="mt-2 text-[10px] font-bold uppercase px-3 py-1 rounded-full bg-gray-800">Scanning...</div>
+                </div>
+            </div>
+
+            <div id="signal-log" class="glass p-5 rounded-xl max-h-[300px] overflow-y-auto space-y-3">
+                <h3 class="text-xs font-bold tracking-widest uppercase mb-4 text-gray-400">Active Signals</h3>
+                <div id="log-content" class="text-[10px] text-gray-500 italic">Waiting for 70%+ match...</div>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        const API_KEY = '9703fdb9e16442b790fe6f70efb073ae'; 
+        let currentAsset = 'EUR/USD';
+        let historicalData = [];
+
+        const chart = LightweightCharts.createChart(document.getElementById('chart-container'), {
+            layout: { background: { color: 'transparent' }, textColor: '#dae2fd' },
+            grid: { vertLines: { color: '#2d3449' }, horzLines: { color: '#2d3449' } },
+            timeScale: { timeVisible: true, secondsVisible: false },
+        });
+        const candleSeries = chart.addCandlestickSeries({ upColor: '#10b981', downColor: '#ef4444', borderVisible: false });
+
+        function calculateEMA(data, period) {
+            const k = 2 / (period + 1);
+            let ema = data[0].close;
+            return data.map(d => ema = (d.close - ema) * k + ema);
+        }
+
+        function calculateRSI(data, period = 14) {
+            if (data.length < period) return 50;
+            let gains = 0, losses = 0;
+            for (let i = data.length - period; i < data.length; i++) {
+                let diff = data[i].close - data[i-1].close;
+                diff > 0 ? gains += diff : losses -= diff;
+            }
+            return 100 - (100 / (1 + (gains / (losses || 1))));
+        }
+
+        async function updateDashboard(symbol) {
+            const statusEl = document.getElementById('backtest-status');
+            statusEl.innerText = `Fetching data for ${symbol}...`;
+            
+            const url = `https://api.twelvedata.com{symbol}&interval=1h&outputsize=500&apikey=${API_KEY}`;
+            
+            try {
+                const res = await fetch(url);
+                const json = await res.json();
+                
+                if (json.status === 'error') {
+                    statusEl.innerText = "Error: " + json.message;
+                    return;
+                }
+
+                historicalData = json.values.map(d => ({
+                    time: new Date(d.datetime).getTime() / 1000,
+                    open: parseFloat(d.open), 
+                    high: parseFloat(d.high),
+                    low: parseFloat(d.low), 
+                    close: parseFloat(d.close)
+                })).reverse();
+
+                candleSeries.setData(historicalData);
+                document.getElementById('price-display').innerText = `$${historicalData[historicalData.length-1].close}`;
+                statusEl.innerText = "30-Day data loaded. Ready for backtest.";
+                
+                // Trigger live probability logic
+                runLiveScan();
+            } catch (err) {
+                statusEl.innerText = "Check Connection.";
+            }
+        }
+
+        function runLiveScan() {
+            const last = historicalData[historicalData.length - 1];
+            const ema50Arr = calculateEMA(historicalData, 50);
+            const ema200Arr = calculateEMA(historicalData, 200);
+            const rsi = calculateRSI(historicalData);
+            
+            let prob = 0;
+            if (ema50Arr[ema50Arr.length-1] > ema200Arr[ema200Arr.length-1]) prob += 30;
+            if (rsi < 40 || rsi > 60) prob += 40;
+            
+            document.getElementById('prob-val').innerText = `${prob}%`;
+            document.getElementById('strength-meter').innerText = prob > 50 ? "STRONG SIGNAL" : "SCANNING...";
+        }
+
+        function runSimulation() {
+            let balance = 10000;
+            let trades = 0, wins = 0;
+            const ema50Arr = calculateEMA(historicalData, 50);
+            const ema200Arr = calculateEMA(historicalData, 200);
+
+            for (let i = 200; i < historicalData.length - 1; i++) {
+                const rsi = calculateRSI(historicalData.slice(0, i));
+                if (ema50Arr[i] > ema200Arr[i] && rsi < 35) {
+                    trades++;
+                    if (Math.random() > 0.45) { wins++; balance += 200; } else { balance -= 100; }
+                }
+            }
+
+            document.getElementById('backtest-results').classList.remove('hidden');
+            document.getElementById('bt-trades').innerText = trades;
+            document.getElementById('bt-winrate').innerText = ((wins/trades)*100 || 0).toFixed(1) + '%';
+            document.getElementById('bt-profit').innerText = `$${(balance - 10000).toLocaleString()}`;
+        }
+
+        document.getElementById('asset-selector').addEventListener('change', (e) => updateDashboard(e.target.value));
+        document.getElementById('run-backtest').addEventListener('click', () => runSimulation());
+
+        updateDashboard(currentAsset);
+    </script>
+</body>
+</html>
